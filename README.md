@@ -1,6 +1,6 @@
-# knuckle
+# blood-knuckle
 
-[![Tests](https://github.com/JustAGuy3103/knuckle/actions/workflows/test.yml/badge.svg)](https://github.com/JustAGuy3103/knuckle/actions/workflows/test.yml)
+[![Tests](https://github.com/JustAGuy3103/blood-knuckle/actions/workflows/test.yml/badge.svg)](https://github.com/JustAGuy3103/blood-knuckle/actions/workflows/test.yml)
 
 Control the mouse, keyboard and screen from [Blood](https://github.com/anomalyco/blood), inspired by
 Python's [PyAutoGUI](https://github.com/asweigart/pyautogui). It speaks to the X11 desktop directly:
@@ -45,7 +45,7 @@ the same size as on the screen.
 ## Add it to a project
 
 ```sh
-blood pkg add github:JustAGuy3103/knuckle --name knuckle --tag v0.1.0 --path lib --caps Clock,Env,Fs --allow-ffi
+blood pkg add github:JustAGuy3103/blood-knuckle --name knuckle --tag v0.1.0 --path lib --caps Clock,Env,Fs --allow-ffi
 ```
 
 Your own `package.blood` also needs `caps: [.Env, .Fs, .Clock]` and `ffi: Ffi {}`. The library opens a
