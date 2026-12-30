@@ -1,0 +1,36 @@
+namespace knuckle
+
+test "names and characters become symbols" {
+    assert symbol_of_key("enter")? == 0xFF0D
+    assert symbol_of_key("Return")? == 0xFF0D
+    assert symbol_of_key("F12")? == 0xFFC9
+    assert symbol_of_key("a")? == 0x61
+    assert symbol_of_key("A")? == 0x41
+    assert symbol_of_key("ü")? == 0xFC
+    assert symbol_of_key("€")? == 0x20AC
+    assert symbol_of_key("я")? == 0x0100044F
+}
+
+test "unknown names are refused" {
+    for name in ["", "nope", "f0", "f13", "ab"] {
+        let result = try symbol_of_key(name)
+        assert result is .Err(e) && e.kind == .UnknownKey
+    }
+}
+
+test "every listed key name works and is listed once" {
+    let seen: Vec<str> = []
+    for name in key_names() {
+        let _ = symbol_of_key(name)?
+        assert !seen.contains(name)
+        seen.push(name.clone())
+    }
+    assert seen.len() > 30
+}
+
+test "caps lock changes letters only" {
+    let letters: Vec<u32> = ['a', 'Z', 0xE4, 0xD6]
+    let others: Vec<u32> = ['1', '@', '[', ' ', 0xF7, 0xD7, 0xDF, 0xFF0D]
+    for c in letters { assert is_letter(c) }
+    for c in others { assert !is_letter(c) }
+}

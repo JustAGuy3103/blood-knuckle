@@ -1,0 +1,94 @@
+/// `knuckle COMMAND`: one library action per command.
+namespace knuckle_cli
+
+/// Control the mouse, keyboard and screen of an X11 desktop.
+@derive(cli.Command)
+@cli.Command(name: "knuckle", version: "0.1.0", after_help: "Exit codes: 0 done, 1 picture not found, 2 failed.")
+pub enum Args {
+    @cli.Command(help: "Print the size of the screen")
+    Size,
+    @cli.Command(help: "Print where the mouse is")
+    Position,
+    @cli.Command(help: "Move the mouse to X Y")
+    Move {
+        @cli.Command(positional: true, help: "Pixels from the left")
+        x: i32,
+        @cli.Command(positional: true, help: "Pixels from the top")
+        y: i32,
+        @cli.Command(help: "Move visibly for this many milliseconds")
+        ms: i64 = 0,
+    },
+    @cli.Command(help: "Drag with the left button to X Y")
+    Drag {
+        @cli.Command(positional: true, help: "Pixels from the left")
+        x: i32,
+        @cli.Command(positional: true, help: "Pixels from the top")
+        y: i32,
+        @cli.Command(help: "Duration in milliseconds")
+        ms: i64 = 300,
+    },
+    @cli.Command(help: "Click where the mouse is")
+    Click {
+        @cli.Command(help: "Use the right button")
+        right: bool,
+        @cli.Command(help: "Use the middle button")
+        middle: bool,
+        @cli.Command(help: "Click twice")
+        double: bool,
+    },
+    @cli.Command(help: "Turn the mouse wheel")
+    Scroll {
+        @cli.Command(positional: true, help: "Number of clicks")
+        clicks: u32,
+        @cli.Command(help: "Scroll down instead of up")
+        down: bool,
+    },
+    @cli.Command(help: "Type text")
+    Type {
+        @cli.Command(positional: true, help: "The text")
+        text: str,
+    },
+    @cli.Command(help: "Press keys together, for example: hotkey ctrl c")
+    Hotkey {
+        @cli.Command(positional: true, help: "Key names")
+        keys: Vec<str>,
+    },
+    @cli.Command(help: "List the key names")
+    Keys,
+    @cli.Command(help: "Save the screen as a PNG file")
+    Screenshot {
+        @cli.Command(positional: true, help: "The file to write")
+        file: str,
+    },
+    @cli.Command(help: "Print the color at X Y")
+    Pixel {
+        @cli.Command(positional: true, help: "Pixels from the left")
+        x: i32,
+        @cli.Command(positional: true, help: "Pixels from the top")
+        y: i32,
+    },
+    @cli.Command(help: "Print where a picture is on the screen")
+    Find {
+        @cli.Command(positional: true, help: "The picture, for example a PNG file")
+        file: str,
+        @cli.Command(help: "Allowed difference per color channel, 0 to 255")
+        tolerance: u8 = 0,
+    },
+}
+
+pub fn main() -> u8 needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+    try {
+        run(cli.parse<Args>(std.os.args())?)?
+    } catch {
+        knuckle.Error { message, .. } => failed(message),
+        image.Error.Malformed | image.Error.Unsupported => failed("this picture is damaged or of an unknown kind"),
+        image.Error.PixelLimit { .. } => failed("this picture is too large"),
+        std.sys.IoError { path, kind } => failed("$path: ${std.sys.IoKind.message(kind)}"),
+        u => cli.report(u),
+    }
+}
+
+priv fn failed(message: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("knuckle: $message")
+    2
+}

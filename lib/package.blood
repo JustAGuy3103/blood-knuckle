@@ -1,0 +1,8 @@
+/// Control the mouse, keyboard and screen of an X11 desktop.
+Package {
+    name: "knuckle"
+    version: "0.1.0"
+    caps: [.Env, .Fs, .Clock]
+    deps: [Dep { name: "image", source: .Blood }]
+    ffi: Ffi {}
+}

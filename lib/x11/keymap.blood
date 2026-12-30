@@ -1,0 +1,66 @@
+/// Which key, with which modifiers, produces a symbol.
+namespace knuckle
+
+struct Keymap {
+    first: u8
+    /// Symbols per key. X11 orders them: layout 1 plain, layout 1 shift, layout 2 plain, layout 2
+    /// shift, layout 1 AltGr, layout 1 AltGr shift.
+    width: u64
+    symbols: Vec<u32>
+}
+
+@derive(Copy, Eq, Show)
+priv struct Place {
+    code: u8
+    shift: bool
+    alt_gr: bool
+}
+
+fn Keymap.parse(first: u8, reply: [u8]) -> Keymap {
+    Keymap {
+        first,
+        width: reply[1].to_u64(),
+        symbols: [u32_at(reply, 32 + i * 4) for i in 0..(reply.len() - 32) / 4],
+    }
+}
+
+fn Keymap.keys(k: Keymap) -> u64 { if k.width == 0 { 0 } else { k.symbols.len() / k.width } }
+
+fn Keymap.at(k: Keymap, row: u64, column: u64) -> u32 {
+    if column < k.width { k.symbols[row * k.width + column] } else { 0 }
+}
+
+/// Prefers keys that need fewer modifiers. AltGr places are only known for the first layout.
+fn Keymap.find(k: Keymap, symbol: u32, layout: u8) -> Option<Place> {
+    if layout > 1 { return .None }
+    let base = layout.to_u64() * 2
+    let columns: Vec<u64> = if layout == 0 { [0, 1, 4, 5] } else { [base, base + 1] }
+    for column in columns {
+        for row in 0..k.keys() {
+            if k.at(row, column) == symbol {
+                return .Some(Place { code: k.first + row.to_u8(), shift: column % 2 == 1, alt_gr: column > 3 })
+            }
+        }
+    }
+    .None
+}
+
+/// The keys to hold, the wanted one last. `flip_shift` undoes the effect of caps lock.
+fn Keymap.codes_for(k: Keymap, place: Place, flip_shift: bool) -> Vec<u8> {
+    let codes: Vec<u8> = []
+    if place.shift != flip_shift { if k.find(SHIFT, 0) is .Some(p) { codes.push(p.code) } }
+    if place.alt_gr { if k.find(ALT_GR, 0) is .Some(p) { codes.push(p.code) } }
+    codes.push(place.code)
+    codes
+}
+
+/// A key without any meaning, searched from the end because low numbers are real keys.
+fn Keymap.spare_code(k: Keymap) -> Option<u8> {
+    for back in 1..=k.keys() {
+        let row = k.keys() - back
+        let used = false
+        for column in 0..k.width { if k.at(row, column) != 0 { used = true } }
+        if !used { return .Some(k.first + row.to_u8()) }
+    }
+    .None
+}

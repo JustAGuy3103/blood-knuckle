@@ -1,0 +1,24 @@
+namespace knuckle
+
+@derive(Copy, Eq, Show)
+pub enum ErrorKind {
+    /// There is no desktop to control, or it refused the connection.
+    Connect,
+    /// The desktop reported a problem or the connection to it broke.
+    Desktop,
+    /// The mouse was in a corner of the screen, which stops the program. See `Desktop.fail_safe`.
+    FailSafe,
+    /// No key has this name, or the keyboard layout lacks it.
+    UnknownKey,
+    /// The area is not completely on the screen.
+    OffScreen,
+}
+
+/// Why an action did not happen. `message` is meant for people.
+@derive(Eq, Show)
+pub struct Error {
+    pub kind: ErrorKind
+    pub message: str
+}
+
+priv fn error(kind: ErrorKind, move message: str) -> Error { Error { kind, message } }

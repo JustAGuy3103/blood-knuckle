@@ -1,0 +1,88 @@
+/// Key names and characters as X11 key symbols (`keysymdef.h`).
+namespace knuckle
+
+priv struct NamedKey {
+    names: Vec<str>
+    symbol: u32
+}
+
+priv const SHIFT: u32 = 0xFFE1
+priv const ALT_GR: u32 = 0xFE03
+
+priv fn key(names: Vec<str>, symbol: u32) -> NamedKey { NamedKey { names: names.clone(), symbol } }
+
+/// To add a key, add a line here. The first name is the one shown to people.
+priv fn named_keys() -> Vec<NamedKey> {
+    [
+        key(["enter", "return"], 0xFF0D),
+        key(["tab"], 0xFF09),
+        key(["space"], 0x20),
+        key(["backspace"], 0xFF08),
+        key(["delete", "del"], 0xFFFF),
+        key(["insert"], 0xFF63),
+        key(["escape", "esc"], 0xFF1B),
+        key(["left"], 0xFF51),
+        key(["up"], 0xFF52),
+        key(["right"], 0xFF53),
+        key(["down"], 0xFF54),
+        key(["home"], 0xFF50),
+        key(["end"], 0xFF57),
+        key(["pageup"], 0xFF55),
+        key(["pagedown"], 0xFF56),
+        key(["shift"], SHIFT),
+        key(["ctrl", "control"], 0xFFE3),
+        key(["alt"], 0xFFE9),
+        key(["altgr"], ALT_GR),
+        key(["super", "win", "cmd"], 0xFFEB),
+        key(["menu"], 0xFF67),
+        key(["capslock"], 0xFFE5),
+        key(["numlock"], 0xFF7F),
+        key(["printscreen"], 0xFF61),
+        key(["pause"], 0xFF13),
+        key(["volumeup"], 0x1008FF13),
+        key(["volumedown"], 0x1008FF11),
+        key(["mute"], 0x1008FF12),
+        key(["playpause"], 0x1008FF14),
+        key(["nexttrack"], 0x1008FF17),
+        key(["previoustrack"], 0x1008FF16),
+    ]
+}
+
+/// Every key name that `press` and `hotkey` accept, besides single characters.
+pub fn key_names() -> Vec<str> {
+    let out = [k.names[0].clone() for k in named_keys()]
+    for n in 1..=12 { out.push("f$n") }
+    out
+}
+
+/// The symbol for a name such as `enter` or `f5`, or for a single character such as `a`.
+priv fn symbol_of_key(name: str) -> u32 fails { Error } {
+    let lower = std.text.ascii_lower_str(name)
+    for k in named_keys() {
+        for n in k.names { if n == lower { return k.symbol } }
+    }
+    for n in 1u32..=12 { if lower == "f$n" { return 0xFFBD + n } }
+    let count: u64 = 0
+    let only: u32 = 0
+    for c in name.chars() {
+        count += 1
+        only = symbol_of_char(c)
+    }
+    if count != 1 { fail error(.UnknownKey, "unknown key: $name") }
+    only
+}
+
+/// Latin-1 characters are their own symbol. Others are their Unicode number plus a fixed offset.
+priv fn symbol_of_char(c: u32) -> u32 {
+    if c == '\n' { return 0xFF0D }
+    if c == '\t' { return 0xFF09 }
+    if (c >= 0x20 && c <= 0x7E) || (c >= 0xA0 && c <= 0xFF) { return c }
+    if c == 0x20AC { return 0x20AC }
+    0x01000000 | c
+}
+
+/// Whether caps lock changes the key that produces this symbol.
+priv fn is_letter(symbol: u32) -> bool {
+    let lower = symbol | 0x20
+    (lower >= 'a' && lower <= 'z') || (lower >= 0xE0 && lower <= 0xFE && lower != 0xF7)
+}

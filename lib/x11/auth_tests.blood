@@ -1,0 +1,49 @@
+namespace knuckle
+
+test "display names" {
+    assert display_number(":0")? == "0"
+    assert display_number(":12.1")? == "12"
+    assert display_number("unix:3")? == "3"
+    for name in ["", "0", ":", ":.0", ":x", "host:0", ":1/../2"] {
+        assert (try display_number(name)) is .Err(_)
+    }
+}
+
+priv fn entry(mut file: Vec<u8>, family: u16, address: str, display: str, secret: u8) {
+    file.push_u16_be(family)
+    for part in [address.clone(), display.clone(), "MIT-MAGIC-COOKIE-1"] {
+        file.push_u16_be(part.len().to_u16())
+        file.push_bytes(std.bytes.of_str(part))
+    }
+    file.push_u16_be(1)
+    file.push(secret)
+}
+
+priv fn secret(file: [u8], display: str) -> u8 {
+    if find_cookie(file, display, "me") is .Some(c) { c.data[0] } else { 0 }
+}
+
+test "the cookie for this computer and display wins" {
+    let file: Vec<u8> = []
+    entry(mut file, 0, "me", "0", 1)
+    entry(mut file, 256, "old-name", "0", 2)
+    entry(mut file, 256, "me", "1", 3)
+    entry(mut file, 256, "me", "0", 4)
+    assert secret(file, "0") == 4
+    assert secret(file, "1") == 3
+    assert secret(file, "2") == 0
+}
+
+test "a renamed computer still finds its cookie, and any display matches an entry without number" {
+    let file: Vec<u8> = []
+    entry(mut file, 256, "old-name", "0", 2)
+    assert secret(file, "0") == 2
+    entry(mut file, 65535, "", "", 5)
+    assert secret(file, "7") == 5
+}
+
+test "cut-off files are never trapped" {
+    let file: Vec<u8> = []
+    entry(mut file, 256, "me", "0", 4)
+    for n in 0..file.len() { assert secret(file.view_of()[0..n], "0") == 0 }
+}

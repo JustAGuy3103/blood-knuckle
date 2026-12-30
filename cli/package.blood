@@ -1,0 +1,12 @@
+/// The `knuckle` command-line program.
+Package {
+    name: "knuckle_cli"
+    version: "0.1.0"
+    entry: "knuckle_cli.main"
+    caps: [.Env, .Fs, .Stdio, .Clock]
+    ffi: Ffi {}
+    deps: [
+        Dep { name: "knuckle", source: .Path { path: "../lib" }, caps: [.Clock, .Env, .Fs], allow_ffi: true }
+        Dep { name: "image", source: .Blood }
+    ]
+}

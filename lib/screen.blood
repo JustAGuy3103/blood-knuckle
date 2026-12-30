@@ -1,0 +1,103 @@
+namespace knuckle
+
+@derive(Copy, Eq, Show)
+pub struct Color {
+    pub red: u8
+    pub green: u8
+    pub blue: u8
+}
+
+/// A picture of the whole desktop. Save it with `image.png_encode`.
+pub fn Desktop.screenshot(mut d: Desktop) -> image.Image needs { std.os.Libc } fails { Error } {
+    let size = d.size()
+    d.screenshot_of(Rect { x: 0, y: 0, width: size.width, height: size.height })?
+}
+
+/// A picture of one area.
+pub fn Desktop.screenshot_of(mut d: Desktop, area: Rect) -> image.Image needs { std.os.Libc } fails { Error } {
+    if !fits(area, d.size()) { fail error(.OffScreen, "that area is not completely on the screen") }
+    d.x11.pixels(area)?
+}
+
+pub fn Desktop.pixel(mut d: Desktop, x: i32, y: i32) -> Color needs { std.os.Libc } fails { Error } {
+    let shot = d.screenshot_of(Rect { x, y, width: 1, height: 1 })?
+    Color { red: shot.pixels[0], green: shot.pixels[1], blue: shot.pixels[2] }
+}
+
+/// Where `picture` is on the screen now. See `find_in` for `tolerance`.
+pub fn Desktop.find(mut d: Desktop, picture: image.Image, tolerance: u8) -> Option<Rect> needs { std.os.Libc } fails { Error } {
+    let shot = d.screenshot()?
+    find_in(shot, picture, tolerance)
+}
+
+/// Checks about five times a second until `picture` appears or `timeout` is over.
+pub fn Desktop.wait_for(mut d: Desktop, picture: image.Image, tolerance: u8, timeout: std.time.Duration) -> Option<Rect> needs { std.os.Libc, std.sys.Clock } fails { Error } {
+    let start = std.sys.Clock.now()
+    let limit = std.num.max(timeout.ns, 0).to_u64()
+    while true {
+        let found = d.find(picture, tolerance)?
+        if found is .Some(_) { return found }
+        if std.sys.Clock.now() - start >= limit { return .None }
+        std.sys.Clock.sleep(std.time.millis(200))
+    }
+    .None
+}
+
+/// The first place, from the top left, where `needle` is inside `haystack`. Each color channel may
+/// differ by up to `tolerance`: 0 finds only exact copies. Transparency is ignored.
+pub fn find_in(haystack: image.Image, needle: image.Image, tolerance: u8) -> Option<Rect> {
+    if needle.w == 0 || needle.h == 0 || needle.w > haystack.w || needle.h > haystack.h { return .None }
+    let probe = distinct_pixel(needle)
+    for y in 0..=(haystack.h - needle.h) {
+        for x in 0..=(haystack.w - needle.w) {
+            if same_pixel(haystack, x, y, needle, 0, 0, tolerance)
+                && same_pixel(haystack, x, y, needle, probe.0, probe.1, tolerance)
+                && same_picture(haystack, x, y, needle, tolerance) {
+                return .Some(Rect { x: x.to_i32(), y: y.to_i32(), width: needle.w, height: needle.h })
+            }
+        }
+    }
+    .None
+}
+
+/// A pixel unlike the first one. Checking it early makes searches on plain backgrounds fast.
+priv fn distinct_pixel(p: image.Image) -> (u32, u32) {
+    for y in 0..p.h {
+        for x in 0..p.w { if !same_as_first(p, x, y) { return (x, y) } }
+    }
+    (0, 0)
+}
+
+priv fn same_as_first(p: image.Image, x: u32, y: u32) -> bool {
+    let at = offset(p, x, y)
+    p.pixels[at] == p.pixels[0] && p.pixels[at + 1] == p.pixels[1] && p.pixels[at + 2] == p.pixels[2]
+}
+
+priv fn same_picture(haystack: image.Image, x: u32, y: u32, needle: image.Image, tolerance: u8) -> bool {
+    for ny in 0..needle.h {
+        for nx in 0..needle.w { if !same_pixel(haystack, x, y, needle, nx, ny, tolerance) { return false } }
+    }
+    true
+}
+
+/// Compares pixel `nx`,`ny` of `needle` with the haystack when `needle` lies at `x`,`y`.
+priv fn same_pixel(haystack: image.Image, x: u32, y: u32, needle: image.Image, nx: u32, ny: u32, tolerance: u8) -> bool {
+    let a = offset(haystack, x + nx, y + ny)
+    let b = offset(needle, nx, ny)
+    for channel in 0u64..3 {
+        let p = haystack.pixels[a + channel]
+        let q = needle.pixels[b + channel]
+        if (if p > q { p - q } else { q - p }) > tolerance { return false }
+    }
+    true
+}
+
+priv fn offset(p: image.Image, x: u32, y: u32) -> u64 {
+    (y.to_u64() * p.w.to_u64() + x.to_u64()) * 4
+}
+
+priv fn fits(area: Rect, size: Size) -> bool {
+    area.x >= 0 && area.y >= 0 && area.width > 0 && area.height > 0
+        && area.x.to_u64() + area.width.to_u64() <= size.width.to_u64()
+        && area.y.to_u64() + area.height.to_u64() <= size.height.to_u64()
+}

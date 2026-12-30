@@ -1,0 +1,21 @@
+namespace knuckle
+
+test "only the four corners stop the program" {
+    let size = Size { width: 800, height: 600 }
+    let corners: Vec<(i32, i32)> = [(0, 0), (799, 0), (0, 599), (799, 599)]
+    let others: Vec<(i32, i32)> = [(1, 0), (0, 1), (400, 0), (0, 300), (798, 599), (400, 300)]
+    for p in corners { assert is_corner(Point { x: p.0, y: p.1 }, size) }
+    for p in others { assert !is_corner(Point { x: p.0, y: p.1 }, size) }
+}
+
+test "places outside the screen move to its edge" {
+    let size = Size { width: 800, height: 600 }
+    assert clamp(Point { x: -5, y: 700 }, size) == Point { x: 0, y: 599 }
+    assert clamp(Point { x: 5, y: 7 }, size) == Point { x: 5, y: 7 }
+}
+
+test "a glide starts near the beginning and ends exactly at the target" {
+    assert between(100, 0, 1, 3) == 67
+    assert between(100, 0, 3, 3) == 0
+    assert between(-2000000000, 2000000000, 2, 2) == 2000000000
+}

@@ -1,0 +1,82 @@
+/// Expected bytes follow the X11 protocol and XTEST documents.
+namespace knuckle
+
+test "input events" {
+    let key = fake_request(132, 0x51E, .Key { code: 38, down: true })
+    assert key.len() == 36
+    assert key.view_of()[0..8] == b"\x84\x02\x09\x00\x02\x26\x00\x00"
+    let up = fake_request(132, 0x51E, .Button { number: 3, down: false })
+    assert up.view_of()[4..6] == b"\x05\x03"
+    let motion = fake_request(132, 0x51E, .Motion { to: Point { x: 300, y: 5 } })
+    assert motion.view_of()[4..6] == b"\x06\x00"
+    assert motion.view_of()[12..16] == b"\x1E\x05\x00\x00"
+    assert motion.view_of()[24..28] == b"\x2C\x01\x05\x00"
+}
+
+test "every request states its own length" {
+    let area = Rect { x: 1, y: 2, width: 3, height: 4 }
+    for request in [
+        fake_request(132, 1, .Key { code: 9, down: true }),
+        extension_request(b"XTEST"),
+        extension_request(b"ABCD"),
+        pointer_request(1),
+        sync_request(),
+        keymap_request(8, 248),
+        remap_request(200, [1, 2, 3]),
+        image_request(1, area),
+    ] {
+        assert u16_at(request, 2).to_u64() * 4 == request.len()
+    }
+}
+
+test "login with and without a cookie" {
+    assert setup_request(.None) == b"l\x00\x0B\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+    let request = setup_request(.Some(Cookie { data: b"0123456789abcdef" }))
+    assert request.len() == 12 + 20 + 16
+    assert request.view_of()[6..10] == b"\x12\x00\x10\x00"
+    assert request[32] == '0'
+}
+
+test "mouse state" {
+    let reply: Vec<u8> = [0u8 for _ in 0..32]
+    reply.put_u16_le(16, 300)
+    reply.put_u16_le(18, 0xFFFF)
+    reply.put_u16_le(24, 0x2002)
+    assert parse_pointer(reply) == Pointer { position: Point { x: 300, y: -1 }, caps_lock: true, layout: 1 }
+}
+
+/// A server description with one 24-bit screen of 800x600.
+priv fn description() -> Vec<u8> {
+    let body: Vec<u8> = [0u8 for _ in 0..88]
+    body.put_u16_le(16, 5)
+    body[20] = 1
+    body[21] = 1
+    body[26] = 8
+    body[27] = 255
+    body[40] = 24
+    body[41] = 32
+    body.put_u32_le(48, 0x51E)
+    body.put_u16_le(68, 800)
+    body.put_u16_le(70, 600)
+    body[86] = 24
+    body
+}
+
+test "server description" {
+    let size = Size { width: 800, height: 600 }
+    assert parse_setup(description())? == Setup { root: 0x51E, size, min_code: 8, max_code: 255 }
+}
+
+test "unusable server descriptions are refused, never trapped" {
+    let whole = description()
+    for n in 0..whole.len() { assert (try parse_setup(whole.view_of()[0..n])) is .Err(_) }
+    for change in [(86u64, 16u8), (41u64, 24u8), (22u64, 1u8), (20u64, 0u8), (21u64, 255u8)] {
+        let body = description()
+        body[change.0] = change.1
+        assert (try parse_setup(body)) is .Err(_)
+    }
+}
+
+test "colors are put in order" {
+    assert to_rgba(b"\x03\x02\x01\x00\x06\x05\x04\x00") == b"\x01\x02\x03\xFF\x04\x05\x06\xFF"
+}

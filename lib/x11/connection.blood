@@ -1,0 +1,141 @@
+/// A connection to an X server through its local socket.
+namespace knuckle
+
+priv const AF_UNIX: i32 = 1
+priv const SOCK_STREAM: i32 = 1
+
+/// Requests wait in `outgoing` until something needs an answer.
+linear struct X11 {
+    socket: std.os.Fd
+    outgoing: Vec<u8>
+    root: u32
+    size: Size
+    min_code: u8
+    max_code: u8
+    xtest: u8
+}
+
+fn X11.open(display: str) -> X11 needs { std.os.Libc, std.sys.Env, std.sys.Fs } fails { Error } {
+    let number = display_number(display)?
+    let cookie = load_cookie(number)
+    let socket = dial("/tmp/.X11-unix/X$number") catch {
+        std.os.Errno { code } => fail error(.Connect, "display $display: ${std.os.Errno { code }.message()}"),
+    }
+    errdefer std.os.close_quiet(move socket)
+    send_all(socket, setup_request(cookie))?
+    let start = receive(socket, 8)?
+    let body = receive(socket, u16_at(start, 6).to_u64() * 4)?
+    if start[0] != 1 {
+        let reason = std.text.from_utf8_lossy(body.view_of()[0..std.num.min(start[1].to_u64(), body.len())])
+        fail error(.Connect, "the X server refused: ${reason.trim()}")
+    }
+    let setup = parse_setup(body)?
+    send_all(socket, extension_request(b"XTEST"))?
+    let answer = read_reply(socket)?
+    if answer[8] == 0 { fail error(.Connect, "the X server does not have the XTEST extension") }
+    X11 {
+        socket: move socket,
+        outgoing: [],
+        root: setup.root,
+        size: setup.size,
+        min_code: setup.min_code,
+        max_code: setup.max_code,
+        xtest: answer[9],
+    }
+}
+
+fn X11.close(move x: X11) needs { std.os.Libc } {
+    let X11 { socket, .. } = move x
+    std.os.close_quiet(move socket)
+}
+
+/// Queues an input event. Call `sync` to send it and learn about problems.
+fn X11.fake(mut x: X11, event: Fake) { x.outgoing.push_bytes(fake_request(x.xtest, x.root, event)) }
+
+fn X11.sync(mut x: X11) needs { std.os.Libc } fails { Error } { let _ = x.ask(sync_request())? }
+
+fn X11.pointer(mut x: X11) -> Pointer needs { std.os.Libc } fails { Error } {
+    parse_pointer(x.ask(pointer_request(x.root))?)
+}
+
+fn X11.keymap(mut x: X11) -> Keymap needs { std.os.Libc } fails { Error } {
+    let count = x.max_code - x.min_code + 1
+    Keymap.parse(x.min_code, x.ask(keymap_request(x.min_code, count))?)
+}
+
+/// Gives a spare key a meaning, or takes it away again when `symbol` is 0.
+fn X11.remap(mut x: X11, keymap: Keymap, code: u8, symbol: u32) {
+    let symbols = [if i < 4 { symbol } else { 0 } for i in 0..keymap.width]
+    x.outgoing.push_bytes(remap_request(code, symbols))
+}
+
+fn X11.pixels(mut x: X11, area: Rect) -> image.Image needs { std.os.Libc } fails { Error } {
+    let reply = x.ask(image_request(x.root, area))?
+    let length = area.width.to_u64() * area.height.to_u64() * 4
+    if reply.len() < 32 + length { fail error(.Desktop, "the X server sent an incomplete picture") }
+    image.Image { w: area.width, h: area.height, pixels: to_rgba(reply.view_of()[32..32 + length]) }
+}
+
+/// Sends everything waiting and then `request`, and returns its answer. Only one request at a time
+/// waits for an answer, so the next answer is always the right one.
+fn X11.ask(mut x: X11, request: [u8]) -> Vec<u8> needs { std.os.Libc } fails { Error } {
+    x.outgoing.push_bytes(request)
+    let bytes = std.mem.take(mut x.outgoing)
+    send_all(x.socket, bytes)?
+    read_reply(x.socket)?
+}
+
+priv fn read_reply(socket: std.os.Fd) -> Vec<u8> needs { std.os.Libc } fails { Error } {
+    while true {
+        let message = receive(socket, 32)?
+        match message[0] {
+            0 => fail error(.Desktop, "the X server reported ${error_name(message[1])} for request ${message[10]}"),
+            1 => {
+                message.push_bytes(receive(socket, u32_at(message, 4).to_u64() * 4)?)
+                return message
+            },
+            // Events, for example that the keyboard layout changed. Only number 35 can be longer.
+            35 => { let _ = receive(socket, u32_at(message, 4).to_u64() * 4)? },
+            _ => {},
+        }
+    }
+    []
+}
+
+/// Opens the socket at `path`.
+priv fn dial(path: str) -> std.os.Fd needs { std.os.Libc } fails { std.os.Errno } {
+    let raw = std.os.Libc.socket(AF_UNIX, SOCK_STREAM | std.os.SOCK_CLOEXEC, 0)?
+    let connected = try { std.os.Libc.connect(raw, unix_address(path), (2 + path.len() + 1).to_u32())? }
+    let socket = std.os.from_raw(raw)
+    if connected is .Err(e) {
+        std.os.close_quiet(move socket)
+        fail e
+    }
+    socket
+}
+
+/// C's `struct sockaddr_un` (a 2-byte family, then the path) in Blood's general address type.
+priv fn unix_address(path: str) -> std.os.SockAddrIn requires path.len() >= 6 && path.len() < 100 {
+    let p = std.bytes.of_str(path)
+    let rest: [u8; 120] = [0; 120]
+    for i in 6..p.len() { rest[i - 6] = p[i] }
+    std.os.SockAddrIn { len: AF_UNIX.to_u8(), family: 0, port: u16_at(p, 0), addr: u32_at(p, 2), zero: rest }
+}
+
+priv fn send_all(socket: std.os.Fd, bytes: [u8]) needs { std.os.Libc } fails { Error } {
+    let sent: u64 = 0
+    while sent < bytes.len() { sent += std.os.send(socket, bytes[sent..]) catch { e => fail broken(e) } }
+}
+
+priv fn receive(socket: std.os.Fd, count: u64) -> Vec<u8> needs { std.os.Libc } fails { Error } {
+    let out = std.bytes.Bytes.zeroed(count)
+    let have: u64 = 0
+    while have < count {
+        let got = std.os.recv(socket, mut out.slice_mut(have, count)) catch { e => fail broken(e) }
+        if got == 0 { fail error(.Desktop, "the X server closed the connection") }
+        have += got
+    }
+    out.into_vec()
+}
+
+priv fn broken(e: std.os.Errno) -> Error { error(.Desktop, "lost the X server: ${e.message()}") }

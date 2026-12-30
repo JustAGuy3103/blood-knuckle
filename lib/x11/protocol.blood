@@ -1,0 +1,205 @@
+/// The X11 messages this library uses, as bytes. Nothing here talks to a server, so all of it can
+/// be tested without one. Names follow the X11 protocol and XTEST extension documents.
+namespace knuckle
+
+/// One pretended input event.
+@derive(Copy, Eq, Show)
+priv enum Fake {
+    Key { code: u8, down: bool },
+    Button { number: u8, down: bool },
+    Motion { to: Point },
+}
+
+/// What the server says about itself when a connection starts.
+@derive(Copy, Eq, Show)
+priv struct Setup {
+    root: u32
+    size: Size
+    min_code: u8
+    max_code: u8
+}
+
+@derive(Copy, Eq, Show)
+priv struct Pointer {
+    position: Point
+    caps_lock: bool
+    /// The active keyboard layout when several are set up, counting from 0.
+    layout: u8
+}
+
+priv fn pad4(n: u64) -> u64 { (4 - n % 4) % 4 }
+
+priv fn push_padded(mut out: Vec<u8>, bytes: [u8]) {
+    out.push_bytes(bytes)
+    for _ in 0..pad4(bytes.len()) { out.push(0) }
+}
+
+/// Starts a request: its number, one byte of data and its length in 4-byte units.
+priv fn head(opcode: u8, data: u8, units: u16) -> Vec<u8> {
+    let out: Vec<u8> = [opcode, data]
+    out.push_u16_le(units)
+    out
+}
+
+priv fn setup_request(cookie: Option<Cookie>) -> Vec<u8> {
+    let out: Vec<u8> = ['l', 0]
+    out.push_u16_le(11)
+    out.push_u16_le(0)
+    let name: [u8] = if cookie is .Some(_) { b"MIT-MAGIC-COOKIE-1" } else { b"" }
+    let data: Vec<u8> = if cookie is .Some(c) { c.data.clone() } else { [] }
+    out.push_u16_le(name.len().to_u16())
+    out.push_u16_le(data.len().to_u16())
+    out.push_u16_le(0)
+    push_padded(mut out, name)
+    push_padded(mut out, data)
+    out
+}
+
+/// Reads the server's description, without its first 8 bytes.
+priv fn parse_setup(body: [u8]) -> Setup fails { Error } {
+    let bad = error(.Connect, "the X server sent an unusable description of itself")
+    if body.len() < 32 { fail bad }
+    let vendor = u16_at(body, 16).to_u64()
+    let formats = body[21].to_u64()
+    let screens = body[20]
+    let screen = 32 + vendor + pad4(vendor) + formats * 8
+    if screens == 0 || body.len() < screen + 40 { fail bad }
+    if body[22] != 0 || !has_32_bit_pixels(body, 32 + vendor + pad4(vendor), formats, body[screen + 38]) {
+        fail error(.Connect, "only screens with 24-bit color are supported")
+    }
+    Setup {
+        root: u32_at(body, screen),
+        size: Size { width: u16_at(body, screen + 20).to_u32(), height: u16_at(body, screen + 22).to_u32() },
+        min_code: body[26],
+        max_code: body[27],
+    }
+}
+
+priv fn has_32_bit_pixels(body: [u8], first: u64, formats: u64, depth: u8) -> bool {
+    if depth != 24 && depth != 32 { return false }
+    for i in 0..formats {
+        if body[first + i * 8] == depth { return body[first + i * 8 + 1] == 32 }
+    }
+    false
+}
+
+/// `XTestFakeInput`
+priv fn fake_request(xtest: u8, root: u32, event: Fake) -> Vec<u8> {
+    let kind: u8 = match event {
+        .Key { down, .. } => if down { 2 } else { 3 },
+        .Button { down, .. } => if down { 4 } else { 5 },
+        .Motion { .. } => 6,
+    }
+    let detail: u8 = match event {
+        .Key { code, .. } => code,
+        .Button { number, .. } => number,
+        .Motion { .. } => 0,
+    }
+    let to = match event {
+        .Motion { to } => to,
+        .Key { .. } | .Button { .. } => Point { x: 0, y: 0 },
+    }
+    let out = head(xtest, 2, 9)
+    out.push(kind)
+    out.push(detail)
+    out.push_u16_le(0)
+    out.push_u32_le(0)
+    out.push_u32_le(if kind == 6 { root } else { 0 })
+    out.push_u64_le(0)
+    out.push_u16_le(to.x.to_u16())
+    out.push_u16_le(to.y.to_u16())
+    out.push_u64_le(0)
+    out
+}
+
+/// `QueryExtension`
+priv fn extension_request(name: [u8]) -> Vec<u8> {
+    let out = head(98, 0, (2 + (name.len() + pad4(name.len())) / 4).to_u16())
+    out.push_u16_le(name.len().to_u16())
+    out.push_u16_le(0)
+    push_padded(mut out, name)
+    out
+}
+
+/// `QueryPointer`
+priv fn pointer_request(root: u32) -> Vec<u8> {
+    let out = head(38, 0, 2)
+    out.push_u32_le(root)
+    out
+}
+
+priv fn parse_pointer(reply: [u8]) -> Pointer {
+    let state = u16_at(reply, 24)
+    Pointer {
+        position: Point { x: i16_at(reply, 16), y: i16_at(reply, 18) },
+        caps_lock: state & 2 != 0,
+        layout: ((state >> 13) & 3).to_u8(),
+    }
+}
+
+/// `GetInputFocus`. Its answer proves that the server has handled everything sent before.
+priv fn sync_request() -> Vec<u8> { head(43, 0, 1) }
+
+/// `GetKeyboardMapping`
+priv fn keymap_request(first: u8, count: u8) -> Vec<u8> {
+    let out = head(101, 0, 2)
+    out.push(first)
+    out.push(count)
+    out.push_u16_le(0)
+    out
+}
+
+/// `ChangeKeyboardMapping` for one key
+priv fn remap_request(code: u8, symbols: [u32]) -> Vec<u8> {
+    let out = head(100, 1, (2 + symbols.len()).to_u16())
+    out.push(code)
+    out.push(symbols.len().to_u8())
+    out.push_u16_le(0)
+    for s in symbols { out.push_u32_le(s) }
+    out
+}
+
+/// `GetImage`
+priv fn image_request(root: u32, area: Rect) -> Vec<u8> {
+    let out = head(73, 2, 5)
+    out.push_u32_le(root)
+    out.push_u16_le(area.x.to_u16())
+    out.push_u16_le(area.y.to_u16())
+    out.push_u16_le(area.width.to_u16())
+    out.push_u16_le(area.height.to_u16())
+    out.push_u32_le(0xFFFFFFFF)
+    out
+}
+
+/// X11 sends blue, green, red and an unused byte. Pictures want red, green, blue and opacity.
+priv fn to_rgba(bgrx: [u8]) -> Vec<u8> {
+    let out = Vec.with_capacity<u8>(bgrx.len())
+    for i in 0..bgrx.len() / 4 {
+        out.push(bgrx[i * 4 + 2])
+        out.push(bgrx[i * 4 + 1])
+        out.push(bgrx[i * 4])
+        out.push(255)
+    }
+    out
+}
+
+/// The names of the error numbers, for messages.
+priv fn error_name(code: u8) -> str {
+    match code {
+        1 => "BadRequest",
+        2 => "BadValue",
+        3 => "BadWindow",
+        8 => "BadMatch",
+        9 => "BadDrawable",
+        10 => "BadAccess",
+        11 => "BadAlloc",
+        16 => "BadLength",
+        _ => "error $code",
+    }
+}
+
+priv fn u16_at(b: [u8], at: u64) -> u16 { b[at].to_u16() | (b[at + 1].to_u16() << 8) }
+
+priv fn i16_at(b: [u8], at: u64) -> i32 { u16_at(b, at).to_i16().to_i32() }
+
+priv fn u32_at(b: [u8], at: u64) -> u32 { u16_at(b, at).to_u32() | (u16_at(b, at + 2).to_u32() << 16) }

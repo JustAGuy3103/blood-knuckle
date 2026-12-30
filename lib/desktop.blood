@@ -1,0 +1,69 @@
+/// The connection to the desktop. Mouse, keyboard and screen functions are methods of `Desktop`,
+/// each group in its own file. Everything specific to X11 is in `x11/`.
+namespace knuckle
+
+@derive(Copy, Eq, Show)
+pub struct Point {
+    pub x: i32
+    pub y: i32
+}
+
+@derive(Copy, Eq, Show)
+pub struct Size {
+    pub width: u32
+    pub height: u32
+}
+
+@derive(Copy, Eq, Show)
+pub struct Rect {
+    pub x: i32
+    pub y: i32
+    pub width: u32
+    pub height: u32
+}
+
+pub fn Rect.center(r: Rect) -> Point {
+    Point { x: r.x + (r.width / 2).to_i32(), y: r.y + (r.height / 2).to_i32() }
+}
+
+pub linear struct Desktop {
+    priv x11: X11
+    /// While this is on, every mouse and keyboard action fails with `ErrorKind.FailSafe` when the mouse
+    /// is in a corner of the screen. It lets a person stop a program that has taken over the mouse.
+    pub fail_safe: bool
+    /// How long to wait after each key, so that slow programs keep up.
+    pub key_delay: std.time.Duration
+}
+
+/// Connects to the desktop named by the `DISPLAY` environment variable.
+pub fn Desktop.open() -> Desktop needs { std.os.Libc, std.sys.Env, std.sys.Fs } fails { Error } {
+    let .Some(name) = std.sys.Env.var_non_empty("DISPLAY") else {
+        fail error(.Connect, "DISPLAY is not set, so there is no X11 desktop")
+    }
+    Desktop.open_display(name)?
+}
+
+/// Connects to a certain display, for example `:0`.
+pub fn Desktop.open_display(name: str) -> Desktop needs { std.os.Libc, std.sys.Env, std.sys.Fs } fails { Error } {
+    Desktop { x11: X11.open(name)?, fail_safe: true, key_delay: std.time.millis(5) }
+}
+
+pub fn Desktop.close(move d: Desktop) needs { std.os.Libc } {
+    let Desktop { x11, .. } = move d
+    X11.close(move x11)
+}
+
+/// The size of the whole desktop. Several monitors form one area.
+pub fn Desktop.size(d: Desktop) -> Size { d.x11.size }
+
+/// Whether `p` is one of the four corner pixels.
+priv fn is_corner(p: Point, size: Size) -> bool {
+    let right = size.width.to_i32() - 1
+    let bottom = size.height.to_i32() - 1
+    (p.x <= 0 || p.x >= right) && (p.y <= 0 || p.y >= bottom)
+}
+
+/// Every action calls this first.
+priv fn guard(mut d: Desktop) needs { std.os.Libc } fails { Error } {
+    if d.fail_safe && is_corner(d.x11.pointer()?.position, d.x11.size) { fail error(.FailSafe, "stopped: the mouse is in a corner of the screen") }
+}

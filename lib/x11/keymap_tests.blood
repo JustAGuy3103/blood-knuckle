@@ -1,0 +1,47 @@
+namespace knuckle
+
+/// Keys 8 to 12 of a small German layout with a second, Russian one: a, 2, AltGr, shift, spare.
+priv fn keymap() -> Keymap {
+    Keymap {
+        first: 8,
+        width: 6,
+        symbols: [
+            0x61, 0x41, 0x06C6, 0x06E6, 0, 0,
+            0x32, 0x22, 0x32, 0x22, 0xB2, 0,
+            ALT_GR, 0, ALT_GR, 0, 0, 0,
+            SHIFT, 0, SHIFT, 0, 0, 0,
+            0, 0, 0, 0, 0, 0,
+        ],
+    }
+}
+
+priv fn codes(symbol: u32, layout: u8, flip: bool) -> Vec<u8> {
+    let k = keymap()
+    if k.find(symbol, layout) is .Some(p) { k.codes_for(p, flip) } else { [] }
+}
+
+test "modifiers come before the key" {
+    assert codes(0x61, 0, false) == [8]
+    assert codes(0x41, 0, false) == [11, 8]
+    assert codes(0xB2, 0, false) == [10, 9]
+}
+
+test "caps lock reverses shift" {
+    assert codes(0x61, 0, true) == [11, 8]
+    assert codes(0x41, 0, true) == [8]
+}
+
+test "the active layout decides" {
+    assert codes(0x06C6, 1, false) == [8]
+    assert codes(0x61, 1, false).is_empty()
+    assert codes(0x06C6, 0, false).is_empty()
+    assert codes(0x61, 2, false).is_empty()
+}
+
+test "the spare key has no meaning" { assert keymap().spare_code() == .Some(12) }
+
+test "a full keyboard has no spare key" {
+    let k = Keymap { first: 8, width: 1, symbols: [1, 2] }
+    assert k.spare_code() is .None
+    assert Keymap { first: 8, width: 0, symbols: [] }.spare_code() is .None
+}

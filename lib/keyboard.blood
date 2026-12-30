@@ -1,0 +1,88 @@
+namespace knuckle
+
+/// Programs need a moment to notice that a key has a new meaning.
+priv const REMAP_MS: i64 = 40
+
+/// Types text. Characters missing from the keyboard layout work too: a spare key stands in for them.
+pub fn Desktop.type_text(mut d: Desktop, text: str) needs { std.os.Libc, std.sys.Clock } fails { Error } {
+    let keymap = d.x11.keymap()?
+    for c in text.chars() { stroke(mut d, keymap, symbol_of_char(c))? }
+}
+
+/// Presses and releases one key: a name such as `enter` or `f5`, or a single character.
+pub fn Desktop.press(mut d: Desktop, name: str) needs { std.os.Libc, std.sys.Clock } fails { Error } {
+    let symbol = symbol_of_key(name)?
+    let keymap = d.x11.keymap()?
+    stroke(mut d, keymap, symbol)?
+}
+
+/// Holds the keys down in order and releases them in reverse: `hotkey(["ctrl", "shift", "t"])`.
+pub fn Desktop.hotkey(mut d: Desktop, names: [str]) needs { std.os.Libc, std.sys.Clock } fails { Error } {
+    let keymap = d.x11.keymap()?
+    let codes: Vec<u8> = []
+    for name in names { append_codes(mut codes, keymap, name)? }
+    guard(mut d)?
+    chord(mut d.x11, codes)
+    d.x11.sync()?
+    std.sys.Clock.sleep(d.key_delay)
+}
+
+/// Holds a key until `key_up`.
+pub fn Desktop.key_down(mut d: Desktop, name: str) needs { std.os.Libc } fails { Error } {
+    let code = only_code(mut d, name)?
+    guard(mut d)?
+    d.x11.fake(.Key { code, down: true })
+    d.x11.sync()?
+}
+
+/// Works even when the fail-safe stopped the program, so that no key stays pressed.
+pub fn Desktop.key_up(mut d: Desktop, name: str) needs { std.os.Libc } fails { Error } {
+    let code = only_code(mut d, name)?
+    d.x11.fake(.Key { code, down: false })
+    d.x11.sync()?
+}
+
+priv fn only_code(mut d: Desktop, name: str) -> u8 needs { std.os.Libc } fails { Error } {
+    let symbol = symbol_of_key(name)?
+    match d.x11.keymap()?.find(symbol, 0) {
+        .Some(place) => place.code,
+        .None => fail error(.UnknownKey, "the keyboard layout has no key for $name"),
+    }
+}
+
+priv fn append_codes(mut codes: Vec<u8>, keymap: Keymap, name: str) fails { Error } {
+    let .Some(place) = keymap.find(symbol_of_key(name)?, 0) else {
+        fail error(.UnknownKey, "the keyboard layout has no key for $name")
+    }
+    for code in keymap.codes_for(place, false) { if !codes.contains(code) { codes.push(code) } }
+}
+
+/// Presses the codes in order and releases them in reverse, in one message to the desktop. Nothing
+/// can fail in between, so no key stays pressed.
+priv fn chord(mut x11: X11, codes: Vec<u8>) {
+    for code in codes { x11.fake(.Key { code, down: true }) }
+    for i in 0..codes.len() { x11.fake(.Key { code: codes[codes.len() - 1 - i], down: false }) }
+}
+
+priv fn stroke(mut d: Desktop, keymap: Keymap, symbol: u32) needs { std.os.Libc, std.sys.Clock } fails { Error } {
+    guard(mut d)?
+    let state = d.x11.pointer()?
+    if keymap.find(symbol, state.layout) is .Some(place) {
+        chord(mut d.x11, keymap.codes_for(place, state.caps_lock && is_letter(symbol)))
+        d.x11.sync()?
+    } else {
+        let .Some(spare) = keymap.spare_code() else {
+            fail error(.Desktop, "the keyboard layout has no spare key for this character")
+        }
+        let wait = std.time.millis(REMAP_MS)
+        d.x11.remap(keymap, spare, symbol)
+        d.x11.sync()?
+        std.sys.Clock.sleep(wait)
+        chord(mut d.x11, [spare])
+        d.x11.sync()?
+        std.sys.Clock.sleep(wait)
+        d.x11.remap(keymap, spare, 0)
+        d.x11.sync()?
+    }
+    std.sys.Clock.sleep(d.key_delay)
+}

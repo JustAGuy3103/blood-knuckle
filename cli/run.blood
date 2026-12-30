@@ -1,0 +1,47 @@
+namespace knuckle_cli
+
+priv fn run(args: Args) -> u8 needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { knuckle.Error, image.Error, std.sys.IoError } {
+    if args is .Keys {
+        for name in knuckle.key_names() { say(name)? }
+        return 0
+    }
+    let d = knuckle.Desktop.open()?
+    defer knuckle.Desktop.close(move d)
+    match args {
+        .Size => {
+            let size = d.size()
+            say("${size.width} ${size.height}")?
+        },
+        .Position => {
+            let at = d.position()?
+            say("${at.x} ${at.y}")?
+        },
+        .Move { x, y, ms } => if ms > 0 { d.glide_to(x, y, std.time.millis(ms))? } else { d.move_to(x, y)? },
+        .Drag { x, y, ms } => d.drag_to(x, y, .Left, std.time.millis(ms))?,
+        .Click { right, middle, double } => {
+            let button: knuckle.Button = if right { .Right } else if middle { .Middle } else { .Left }
+            if double { d.double_click(button)? } else { d.click(button)? }
+        },
+        .Scroll { clicks, down } => d.scroll(if down { -clicks.to_i32() } else { clicks.to_i32() })?,
+        .Type { text } => d.type_text(text)?,
+        .Hotkey { keys } => d.hotkey(keys)?,
+        .Keys => {},
+        .Screenshot { file } => std.sys.Fs.write(file, image.png_encode(d.screenshot()?)?)?,
+        .Pixel { x, y } => {
+            let c = d.pixel(x, y)?
+            say("${c.red} ${c.green} ${c.blue}")?
+        },
+        .Find { file, tolerance } => {
+            let picture = image.decode(std.sys.Fs.read(file)?, image.Caps.default())?
+            let .Some(place) = d.find(picture, tolerance)? else {
+                std.sys.Stdio.eprintln("knuckle: not on the screen: $file")
+                return 1
+            }
+            let center = place.center()
+            say("${center.x} ${center.y}")?
+        },
+    }
+    0
+}
+
+priv fn say(line: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out("$line\n")? }

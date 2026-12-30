@@ -1,0 +1,55 @@
+/// The desktop's address and the secret that proves we may use it.
+namespace knuckle
+
+priv struct Cookie {
+    data: Vec<u8>
+}
+
+/// The number in a local display name: 1 for `:1`, `:1.0` and `unix:1`.
+priv fn display_number(name: str) -> str fails { Error } {
+    let bad = error(.Connect, "only local displays such as :0 are supported, not $name")
+    let bytes = std.bytes.of_str(name)
+    let colon = std.bytes.find_byte(bytes, 0, bytes.len(), ':')
+    let host = name[0..colon]
+    if colon == bytes.len() || (host != "" && host != "unix") { fail bad }
+    let end = std.bytes.find_byte(bytes, colon + 1, bytes.len(), '.')
+    if end == colon + 1 { fail bad }
+    for i in colon + 1..end { if bytes[i] < '0' || bytes[i] > '9' { fail bad } }
+    name[colon + 1..end].clone()
+}
+
+/// Reads the cookie for `display` from `XAUTHORITY` or `~/.Xauthority`. Some servers need none.
+priv fn load_cookie(display: str) -> Option<Cookie> needs { std.sys.Env, std.sys.Fs } {
+    let path = match std.sys.Env.var_non_empty("XAUTHORITY") {
+        .Some(p) => p,
+        .None => "${std.sys.Env.var_non_empty("HOME") ?? ""}/.Xauthority",
+    }
+    let file = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => return .None }
+    let host = std.sys.Fs.read("/proc/sys/kernel/hostname") catch { std.sys.IoError { .. } => [] }
+    find_cookie(file, display, std.text.from_utf8_lossy(host).trim())
+}
+
+/// Finds the entry for this computer and display, or else the first one for the display.
+priv fn find_cookie(file: [u8], display: str, host: str) -> Option<Cookie> {
+    let fallback: Option<Cookie> = .None
+    let reader = std.bytes.Reader.new(file)
+    while reader.remaining() > 0 {
+        let .Some(family) = reader.u16_be() else { break }
+        let .Some(address) = field(mut reader) else { break }
+        let .Some(number) = field(mut reader) else { break }
+        let .Some(name) = field(mut reader) else { break }
+        let .Some(data) = field(mut reader) else { break }
+        let is_local = family == 256 || family == 65535
+        let is_display = number.is_empty() || number == std.bytes.of_str(display)
+        if !is_local || !is_display || name != b"MIT-MAGIC-COOKIE-1".to_vec() { continue }
+        if family == 65535 || address == std.bytes.of_str(host) { return .Some(Cookie { data }) }
+        if fallback is .None { fallback = .Some(Cookie { data }) }
+    }
+    fallback
+}
+
+priv fn field(mut reader: std.bytes.Reader) -> Option<Vec<u8>> {
+    let .Some(length) = reader.u16_be() else { return .None }
+    let .Some(bytes) = reader.take(length.to_u64()) else { return .None }
+    .Some(bytes.to_vec())
+}

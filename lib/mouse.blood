@@ -1,0 +1,98 @@
+namespace knuckle
+
+@derive(Copy, Eq, Show)
+pub enum Button { Left, Middle, Right }
+
+/// Time between two steps of a visible movement.
+priv const STEP_MS: i64 = 10
+
+/// The X11 button number. The wheel is buttons 4 to 7.
+priv fn Button.number(b: Button) -> u8 {
+    match b { .Left => 1, .Middle => 2, .Right => 3 }
+}
+
+pub fn Desktop.position(mut d: Desktop) -> Point needs { std.os.Libc } fails { Error } {
+    d.x11.pointer()?.position
+}
+
+/// Jumps to a place. Places outside the screen are moved to its edge.
+pub fn Desktop.move_to(mut d: Desktop, x: i32, y: i32) needs { std.os.Libc } fails { Error } {
+    guard(mut d)?
+    d.x11.fake(.Motion { to: clamp(Point { x, y }, d.x11.size) })
+    d.x11.sync()?
+}
+
+/// Jumps by a distance from the current place.
+pub fn Desktop.move_by(mut d: Desktop, dx: i32, dy: i32) needs { std.os.Libc } fails { Error } {
+    let from = d.position()?
+    d.move_to(from.x + dx, from.y + dy)?
+}
+
+/// Moves visibly in a straight line, taking about `duration`.
+pub fn Desktop.glide_to(mut d: Desktop, x: i32, y: i32, duration: std.time.Duration) needs { std.os.Libc, std.sys.Clock } fails { Error } {
+    let from = d.position()?
+    let steps = std.num.max(duration.ns / 1000000 / STEP_MS, 1)
+    for step in 1..=steps {
+        let at = Point { x: between(from.x, x, step, steps), y: between(from.y, y, step, steps) }
+        if step > 1 { std.sys.Clock.sleep(std.time.millis(STEP_MS)) }
+        d.move_to(at.x, at.y)?
+    }
+}
+
+pub fn Desktop.button_down(mut d: Desktop, button: Button) needs { std.os.Libc } fails { Error } {
+    guard(mut d)?
+    d.x11.fake(.Button { number: button.number(), down: true })
+    d.x11.sync()?
+}
+
+/// Works even when the fail-safe stopped the program, so that no button stays pressed.
+pub fn Desktop.button_up(mut d: Desktop, button: Button) needs { std.os.Libc } fails { Error } {
+    d.x11.fake(.Button { number: button.number(), down: false })
+    d.x11.sync()?
+}
+
+pub fn Desktop.click(mut d: Desktop, button: Button) needs { std.os.Libc } fails { Error } {
+    press_button(mut d, button.number(), 1)?
+}
+
+pub fn Desktop.double_click(mut d: Desktop, button: Button) needs { std.os.Libc } fails { Error } {
+    press_button(mut d, button.number(), 2)?
+}
+
+/// Moves to a place while holding `button`.
+pub fn Desktop.drag_to(mut d: Desktop, x: i32, y: i32, button: Button, duration: std.time.Duration) needs { std.os.Libc, std.sys.Clock } fails { Error } {
+    d.button_down(button)?
+    let moved = try d.glide_to(x, y, duration)
+    d.button_up(button)?
+    moved?
+}
+
+/// Turns the wheel by `clicks`: up when positive, down when negative.
+pub fn Desktop.scroll(mut d: Desktop, clicks: i32) needs { std.os.Libc } fails { Error } {
+    press_button(mut d, if clicks > 0 { 4 } else { 5 }, clicks.abs().to_u32())?
+}
+
+/// Turns the wheel sideways by `clicks`: right when positive, left when negative.
+pub fn Desktop.scroll_sideways(mut d: Desktop, clicks: i32) needs { std.os.Libc } fails { Error } {
+    press_button(mut d, if clicks > 0 { 7 } else { 6 }, clicks.abs().to_u32())?
+}
+
+priv fn press_button(mut d: Desktop, number: u8, times: u32) needs { std.os.Libc } fails { Error } {
+    guard(mut d)?
+    for _ in 0..times {
+        d.x11.fake(.Button { number, down: true })
+        d.x11.fake(.Button { number, down: false })
+    }
+    d.x11.sync()?
+}
+
+priv fn clamp(p: Point, size: Size) -> Point {
+    Point {
+        x: std.num.clamp(p.x, 0, size.width.to_i32() - 1),
+        y: std.num.clamp(p.y, 0, size.height.to_i32() - 1),
+    }
+}
+
+priv fn between(from: i32, to: i32, step: i64, steps: i64) -> i32 {
+    (from.to_i64() + (to.to_i64() - from.to_i64()) * step / steps).to_i32()
+}
