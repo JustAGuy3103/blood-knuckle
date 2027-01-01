@@ -53,7 +53,7 @@ socket to the desktop, reads your login file for it and waits between keys.
 
 ## Command line
 
-Needs Blood 0.0.28 and Clang 16 or newer.
+Needs Blood 0.0.30 and Clang 16 or newer.
 
 ```sh
 mkdir -p build && blood build knuckle_cli.main -o build/knuckle
