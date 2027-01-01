@@ -75,6 +75,7 @@ mkdir -p build && blood build knuckle_cli.main -o build/knuckle
 | How X11 is spoken | `lib/x11/`; `protocol.blood` holds every message |
 | Support another system | a new folder beside `lib/x11/` with the same functions as `X11`, chosen in `lib/desktop.blood` |
 | Commands | `cli/main.blood` (arguments) and `cli/run.blood` (what they do) |
+| Release a new version | `version` in both `package.blood` files and in `cli/main.blood`, `--tag` in this file, and an entry in `CHANGELOG.md` |
 | Move to a new Blood version | `toolchain` in `workspace.blood`, then `blood pkg update` and `blood rewrite --to X.Y.Z` |
 
 ## Tests
@@ -87,6 +88,10 @@ scripts/test-desktop.sh
 `blood test` never touches a desktop. `scripts/test-desktop.sh` starts its own invisible X server and
 lets other programs check that clicks, keys and screenshots are right. It needs Xvfb, xauth, xdotool,
 xterm, ImageMagick and the usual X11 tools. GitHub runs all of this on every push and pull request.
+
+## Changes
+
+[CHANGELOG.md](CHANGELOG.md) lists what changed in each version and what does not work.
 
 ## License
 
